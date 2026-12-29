@@ -25,14 +25,17 @@ import androidx.annotation.MainThread
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.edit
 import androidx.core.content.getSystemService
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
+import androidx.preference.PreferenceManager
 import org.kde.kdeconnect.backends.BaseLinkProvider
 import org.kde.kdeconnect.backends.BaseLinkProvider.ConnectionReceiver
 import org.kde.kdeconnect.backends.bluetooth.BluetoothLinkProvider
 import org.kde.kdeconnect.backends.lan.LanLinkProvider
 import org.kde.kdeconnect.helpers.NotificationHelper
+import org.kde.kdeconnect.helpers.ThreadHelper
 import org.kde.kdeconnect.plugins.clipboard.ClipboardFloatingActivity
 import org.kde.kdeconnect.plugins.clipboard.ClipboardPlugin
 import org.kde.kdeconnect.plugins.runcommand.RunCommandActivity
@@ -258,14 +261,39 @@ class BackgroundService : Service() {
         screenOnReceiver = null
         networkCallback?.let { getSystemService<ConnectivityManager>()?.unregisterNetworkCallback(it) }
         networkCallback = null
-        instance = null
+        if (instance === this) {
+            instance = null
+        }
         super.onDestroy()
+    }
+
+    private fun stopByUser() {
+        Log.i(TAG, "Stopped by user")
+        setStoppedByUser(this, true)
+        // Make a later ForceRefreshConnections() start a new service instead of refreshing this one
+        initialized = false
+        val devices = applicationInstance.devices.values.toList()
+        ThreadHelper.runOnNewThread { devices.forEach(Device::disconnect) }
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        stopSelf()
     }
 
     override fun onBind(intent: Intent): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         Log.d(TAG, "onStartCommand")
+        if (isStoppedByUser(this)) {
+            // We were started with startForegroundService(), so we still have to call startForeground() before stopping
+            if (NotificationHelper.isPersistentNotificationEnabled(this)) {
+                try {
+                    startForeground(FOREGROUND_NOTIFICATION_ID, createForegroundNotification())
+                } catch (e: IllegalStateException) {
+                    Log.w(TAG, "Couldn't startForeground", e)
+                }
+            }
+            stopByUser()
+            return START_NOT_STICKY
+        }
         if (NotificationHelper.isPersistentNotificationEnabled(this)) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 try {
@@ -290,6 +318,15 @@ class BackgroundService : Service() {
 
         private const val UPDATE_IMMUTABLE_FLAGS = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         private const val FOREGROUND_NOTIFICATION_ID = 1
+
+        private const val KEY_STOPPED_BY_USER = "backgroundServiceStoppedByUser"
+
+        fun isStoppedByUser(context: Context): Boolean =
+            PreferenceManager.getDefaultSharedPreferences(context).getBoolean(KEY_STOPPED_BY_USER, false)
+
+        private fun setStoppedByUser(context: Context, stopped: Boolean) {
+            PreferenceManager.getDefaultSharedPreferences(context).edit { putBoolean(KEY_STOPPED_BY_USER, stopped) }
+        }
 
         var instance: BackgroundService? = null
             private set
@@ -325,14 +362,40 @@ class BackgroundService : Service() {
             }
         }
 
+        // Start() and ForceRefreshConnections() are called when the user interacts with the app,
+        // so they also undo a previous Stop(). Use StartAutomatically() and RefreshAutomatically()
+        // for system events, which must not start the service while it is stopped by the user.
+
         fun Start(context: Context) {
             Log.d(TAG, "Start")
+            setStoppedByUser(context, false)
             val intent = Intent(context, BackgroundService::class.java)
             startService(context, intent)
         }
 
         fun ForceRefreshConnections(context: Context) {
             Log.d(TAG, "ForceRefreshConnections")
+            setStoppedByUser(context, false)
+            refreshConnections(context)
+        }
+
+        fun StartAutomatically(context: Context) {
+            if (isStoppedByUser(context)) {
+                Log.d(TAG, "StartAutomatically skipped: stopped by user")
+                return
+            }
+            startService(context, Intent(context, BackgroundService::class.java))
+        }
+
+        fun RefreshAutomatically(context: Context) {
+            if (isStoppedByUser(context)) {
+                Log.d(TAG, "RefreshAutomatically skipped: stopped by user")
+                return
+            }
+            refreshConnections(context)
+        }
+
+        private fun refreshConnections(context: Context) {
             val service = instance
             if (initialized && service != null) {
                 service.onNetworkChange(null)
@@ -342,6 +405,11 @@ class BackgroundService : Service() {
                 putExtra("refresh", true)
             }
             startService(context, intent)
+        }
+
+        fun Stop(context: Context) {
+            setStoppedByUser(context, true)
+            instance?.stopByUser()
         }
     }
 }

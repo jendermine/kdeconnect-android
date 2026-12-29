@@ -458,6 +458,17 @@ SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted
         </activity>
 
         <service
+            android:name="org.kde.kdeconnect.BackgroundServiceTileService"
+            android:icon="@drawable/ic_notification"
+            android:exported="true"
+            android:label="@string/kde_connect"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <service
             android:name="org.kde.kdeconnect.plugins.clipboard.ClipboardTileService"
             android:icon="@drawable/ic_baseline_content_paste_24"
             android:exported="true"

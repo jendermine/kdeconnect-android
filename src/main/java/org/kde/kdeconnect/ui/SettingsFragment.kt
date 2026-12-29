@@ -65,6 +65,7 @@ class SettingsFragment : PreferenceFragmentCompat() {
             deviceNamePref(context),
             themePref(context),
             persistentNotificationPref(context),
+            quitPref(context),
             trustedNetworkPref(context),
             devicesByIpPref(context),
             bluetoothSupportPref(context),
@@ -171,6 +172,18 @@ class SettingsFragment : PreferenceFragmentCompat() {
                 true
             }
         }
+
+    private fun quitPref(context: Context) = Preference(context).apply {
+        isPersistent = false
+        setTitle(R.string.settings_quit)
+        setSummary(R.string.settings_quit_summary)
+        onPreferenceClickListener = Preference.OnPreferenceClickListener {
+            BackgroundService.Stop(context)
+            // Opening the app starts the service again, so close it as well
+            requireActivity().finishAffinity()
+            true
+        }
+    }
 
     val activityLauncherWithDevicesByIpRefresh = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         updateDevicesByIpSummary()
